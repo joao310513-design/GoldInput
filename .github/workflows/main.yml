@@ -1,1 +1,47 @@
+name: Build ProCon diagnostic
 
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Download toolchains
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force tools | Out-Null
+          Invoke-WebRequest -Uri 'https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz' -OutFile tools/oo.tgz
+          Invoke-WebRequest -Uri 'https://github.com/mstorsjo/llvm-mingw/releases/download/20240619/llvm-mingw-20240619-ucrt-x86_64.zip' -OutFile tools/llvm.zip
+          & "$env:SystemRoot\System32\tar.exe" -xzf tools/oo.tgz -C tools
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Expand-Archive -Path tools/llvm.zip -DestinationPath tools -Force
+
+      - name: Build plugin and installer
+        shell: pwsh
+        working-directory: src
+        run: |
+          $sdk = "$env:GITHUB_WORKSPACE\tools\OpenOrbis\PS4Toolchain"
+          $llvm = "$env:GITHUB_WORKSPACE\tools\llvm-mingw-20240619-ucrt-x86_64\bin"
+          python build.py --sdk $sdk --llvm $llvm
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python build_installer.py --sdk $sdk --llvm $llvm
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ProCon-diagnostic
+          path: |
+            src/build/*.pkg
+            src/build/procon_loader_02.prx
