@@ -90,7 +90,7 @@ static void *boot_reader(void *argument) {
             Text t={};t.add("ProCon 0.3 ");t.add(index?"MOUSE":"KEYBOARD");
             t.add("\npackets=");t.number(stats.valid);t.add(" active=");t.number(stats.actions);
             t.add("\ngap_ms=");t.number((uint32_t)(max_gap/1000));t.add(" bad=");t.number(stats.invalid);
-            t.add("\nerror=");t.hex((uint32_t)stats.error);notify(t.data);
+            t.add("\nerror=");t.hex((uint32_t)stats.error);t.add(" stage=");t.number((uint32_t)stats.stage);t.add(" cand=");t.number(stats.candidates);t.add(" timeouts=");t.number(stats.timeouts);diag(t.data);
             ++summaries;next_status=now+20000000;
         }
         sceKernelUsleep(device.device.handle?1000:10000);

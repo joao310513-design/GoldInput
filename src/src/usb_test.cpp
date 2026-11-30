@@ -29,6 +29,13 @@ static void notify_status(bool connected) {
     sceKernelSendNotificationRequest(0,&r,sizeof(r),0);
 }
 static void error(const char *,int) {notify_status(false); }
+static int diag_budget=12;
+static void diag(const char *text) {
+    if(!text || __atomic_fetch_sub(&diag_budget,1,__ATOMIC_ACQ_REL)<=0) return;
+    OrbisNotificationRequest r; memset(&r,0,sizeof(r)); r.targetId=-1;
+    size_t i=0; while(text[i] && i+1<sizeof(r.message)) { r.message[i]=text[i]; ++i; }
+    sceKernelSendNotificationRequest(0,&r,sizeof(r),0);
+}
 extern "C" {
 const char *g_pluginName="ProCon USB plugin";
 const char *g_pluginDesc="Experimental USB to Pad bridge";
@@ -118,7 +125,7 @@ static bool find_device(Device &d,Driver wanted=NONE) {
                 }
                 d.handle=handle;d.iface=a.bInterfaceNumber;d.alt=0;d.in=in;d.out=out;d.in_size=in_size;
                 d.vid=desc.idVendor;d.pid=desc.idProduct;d.driver=driver;d.hid=layout;
-                Text t={};t.add("ProCon 0.3: ");t.add(driver_name(driver));t.add(" VID=");t.hex(d.vid);t.add(" PID=");t.hex(d.pid);notify(t.data);
+                Text t={};t.add("ProCon 0.3: ");t.add(driver_name(driver));t.add(" VID=");t.hex(d.vid);t.add(" PID=");t.hex(d.pid);t.add(" iface=");t.number((uint32_t)d.iface);t.add(" ep=");t.hex(d.in);{static unsigned seen=0;unsigned bit=1u<<(unsigned)driver;if(!(seen&bit)){seen|=bit;diag(t.data);}}
             }
         }
         p_sceUsbdFreeConfigDescriptor(cfg);
