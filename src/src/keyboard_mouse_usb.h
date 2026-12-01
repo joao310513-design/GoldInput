@@ -51,7 +51,7 @@ static OrbisPthread poll_thread;
 static BootDevice poll_dev={};
 static int poll_rep=9;
 static void *mouse_button_poller(void*) {
-    unsigned fails=0;
+    unsigned fails=0,logged=0;int last_btn=-1;
     while(__atomic_load_n(&poll_run,__ATOMIC_ACQUIRE)) {
         uint8_t p[64]={};
         int got=p_sceUsbdControlTransfer(poll_dev.device.handle,0xa1,1,
@@ -61,9 +61,13 @@ static void *mouse_button_poller(void*) {
             got=fix_report(p,got,poll_rep,poll_dev.mouse_layout);
             fails=0;
             BootMouse input={};
-            if(decode_mouse_compatible(poll_dev.mouse_layout,poll_dev.described,p,(size_t)got,input)) {
+            bool ok=decode_mouse_compatible(poll_dev.mouse_layout,poll_dev.described,p,(size_t)got,input);
+            // So muda o botao quando a consulta mostra uma mudanca (nao apaga o botao vindo da interrupcao).
+            if(ok && (int)input.buttons!=last_btn) {
+                last_btn=(int)input.buttons;
                 mouse_enter();shared_motion.buttons=input.buttons;mouse_leave();
-            }
+                if(kDiag && logged<20){++logged;debug_packet(true,input.buttons,p,got,true);}
+            } else if(!ok && kDiag && logged<20){++logged;debug_packet(false,0,p,got,true);}
         } else if(++fails==5 && kDiag) {
             Text t={};t.add("ProCon MOUSE poll fails\nerr=");t.hex((uint32_t)got);diag(t.data);
         }
