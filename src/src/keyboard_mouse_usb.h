@@ -183,13 +183,37 @@ static bool open_boot(BootDevice &b,Driver kind) {
     int r=p_sceUsbdClaimInterface(b.device.handle,b.device.iface);
     if(r){stats.stage=2;stats.error=r;error("Claim keyboard/mouse interface",r);close_boot(b,kind==BOOT_MOUSE?1u:0u);return false;}
     b.claimed=true;
-    r=p_sceUsbdControlTransfer(b.device.handle,0xa1,3,0,b.device.iface,&b.protocol,1,500);
-    if(r!=1 || b.protocol>1){stats.stage=3;stats.error=r;error("Read HID protocol",r);close_boot(b,kind==BOOT_MOUSE?1u:0u);return false;}
-    if(kind==BOOT_MOUSE) {
-        uint8_t descriptor[1024]={};
-        int length=p_sceUsbdControlTransfer(b.device.handle,0x81,6,0x2200,b.device.iface,descriptor,sizeof(descriptor),500);
-        b.described=length>0 && length<=1024 && parse_hid(descriptor,(size_t)length,b.mouse_layout,true);
+    if(kind==BOOT_KEYBOARD && b.device.driver==GENERIC_HID) {
+    uint8_t desc[1024]={};
+
+    int len=p_sceUsbdControlTransfer(
+        b.device.handle,0x81,6,0x2200,
+        b.device.iface,
+        desc,sizeof(desc),500
+    );
+
+    if(len<=0 || len>1024 ||
+       !parse_keyboard_hid(desc,(size_t)len,b.keyboard_layout)) {
+        stats.stage=3;
+        stats.error=len;
+        close_boot(b,0);
+        return false;
     }
+
+    b.generic_keyboard=true;
+    b.protocol=1;
+    b.switched=false;
+
+    stats.stage=5;
+    stats.error=0;
+
+    p_sceUsbdControlTransfer(
+        b.device.handle,0x21,0x0a,4<<8,
+        b.device.iface,0,0,100
+    );
+
+    return true;
+}
     r=p_sceUsbdControlTransfer(b.device.handle,0x21,0x0b,(kind==BOOT_MOUSE && b.described)?1:0,b.device.iface,0,0,500);
     if(r){stats.stage=4;stats.error=r;error("Select HID boot protocol",r);close_boot(b,kind==BOOT_MOUSE?1u:0u);return false;}
     b.switched=true;
