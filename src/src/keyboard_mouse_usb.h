@@ -3,9 +3,22 @@ static OrbisPthread kbm_thread;
 static int kbm_stop=0,kbm_done=0;
 // Notificacoes periodicas de diagnostico (ProCon 0.3 MOUSE packets=...). Troque para false para desligar.
 static const bool kDiag=true;
-// Timeout (ms) do poll USB. Mouse precisa ser curto para o snapshot nao ficar velho com o mouse parado.
 static const int kMousePollMs=2;
 static const int kKeyboardPollMs=20;
+
+// --- Estado compartilhado do mouse ---
+// A leitura USB do mouse pode ficar bloqueada enquanto o mouse esta parado (ele so envia pacote quando muda algo).
+// Por isso quem publica o estado para o jogo e uma thread separada (mouse_ticker), que roda sempre,
+// e a thread de leitura so atualiza este estado.
+static int mouse_lock=0,mouse_online=0;
+static MouseWindow shared_motion={};
+static inline void mouse_enter() {while(__atomic_exchange_n(&mouse_lock,1,__ATOMIC_ACQUIRE))sceKernelUsleep(50);}
+static inline void mouse_leave() {__atomic_store_n(&mouse_lock,0,__ATOMIC_RELEASE);}
+static void mouse_reset(bool online) {
+    mouse_enter();shared_motion={};mouse_leave();
+    __atomic_store_n(&mouse_online,online?1:0,__ATOMIC_RELEASE);
+}
+
 struct BootDevice {Device device;uint8_t protocol;bool claimed,switched,described;HidLayout mouse_layout;};
 static void close_boot(BootDevice &b) {
     if(b.device.handle) {
@@ -34,10 +47,15 @@ static bool open_boot(BootDevice &b,Driver kind) {
     p_sceUsbdControlTransfer(b.device.handle,0x21,0x0a,4<<8,b.device.iface,0,0,100);
     stats.stage=5;stats.error=0;return true;
 }
-static int reader_done[2]={};
-static OrbisPthread reader_threads[2];
+static int reader_done[3]={};
+static OrbisPthread reader_threads[3];
 static bool stop_input() {
     return __atomic_load_n(&kbm_stop,__ATOMIC_ACQUIRE) || __atomic_load_n(&disabled,__ATOMIC_ACQUIRE);
+}
+// Zera a saida: teclado publica neutro direto; mouse zera o estado compartilhado (o ticker publica).
+static void reset_output(unsigned index,Snapshot &output) {
+    if(index)mouse_reset(false);
+    else publish(output,neutral_pad(),0);
 }
 static void *boot_reader(void *argument) {
     unsigned index=(unsigned)(uintptr_t)argument;
@@ -50,7 +68,7 @@ static void *boot_reader(void *argument) {
     while(!stop_input()) {
         uint64_t now=sceKernelGetProcessTime();
         if(!device.device.handle && now>=retry) {
-            keys={};motion={};publish(output,neutral_pad(),0);
+            keys={};motion={};reset_output(index,output);
             open_boot(device,kind);retry=sceKernelGetProcessTime()+2000000;
             last_valid=last_control=now;
         }
@@ -71,7 +89,7 @@ static void *boot_reader(void *argument) {
                 if(n>=0 && n<=64) {
                     if(index) {
                         BootMouse input={};valid=decode_mouse_compatible(device.mouse_layout,device.described,packet,(size_t)n,input);
-                        if(valid){add_mouse(motion,input);if(input.buttons || input.x || input.y)++stats.actions;}
+                        if(valid){mouse_enter();add_mouse(shared_motion,input);mouse_leave();if(input.buttons || input.x || input.y)++stats.actions;}
                     } else {
                         valid=decode_keyboard(packet,(size_t)n,keys);
                         if(valid){Mapped input=map_keyboard(keys);if(input.buttons || input.lx!=128 || input.ly!=128)++stats.actions;}
@@ -82,15 +100,16 @@ static void *boot_reader(void *argument) {
             } else if(!usb_timeout(result)) {
                 stats.stage=6;stats.error=result;
                 error(index?"Mouse read":"Keyboard read",result);
-                keys={};motion={};publish(output,neutral_pad(),0);close_boot(device);
+                keys={};motion={};reset_output(index,output);close_boot(device);
             }
         }
         now=sceKernelGetProcessTime();
         if(device.device.handle) {
-            publish(output,index?sample_mouse(motion,now):map_keyboard(keys),now);
+            if(index)__atomic_store_n(&mouse_online,1,__ATOMIC_RELEASE);
+            else publish(output,map_keyboard(keys),now);
             if(last_loop && now-last_loop>max_gap)max_gap=now-last_loop;
             last_loop=now;
-        } else {last_loop=0;publish(output,neutral_pad(),0);}
+        } else {last_loop=0;reset_output(index,output);}
         if(kDiag && summaries<4 && now>=next_status) {
             Text t={};t.add("ProCon 0.3 ");t.add(index?"MOUSE":"KEYBOARD");
             t.add("\npackets=");t.number(stats.valid);t.add(" active=");t.number(stats.actions);
@@ -100,8 +119,22 @@ static void *boot_reader(void *argument) {
         }
         sceKernelUsleep(device.device.handle?1000:10000);
     }
-    publish(output,neutral_pad(),0);close_boot(device);
+    reset_output(index,output);close_boot(device);
     __atomic_store_n(&reader_done[index],1,__ATOMIC_RELEASE);return 0;
+}
+// Unico escritor do snapshot do mouse. Roda sempre (a cada ~2 ms), mesmo com a leitura USB parada esperando pacote,
+// entao o botao segurado continua valido e o analogico volta ao centro quando o mouse para.
+static void *mouse_ticker(void*) {
+    while(!stop_input()) {
+        uint64_t now=sceKernelGetProcessTime();
+        if(__atomic_load_n(&mouse_online,__ATOMIC_ACQUIRE)) {
+            mouse_enter();Mapped m=sample_mouse(shared_motion,now);mouse_leave();
+            publish(mouse_input,m,now);
+        } else publish(mouse_input,neutral_pad(),0);
+        sceKernelUsleep(2000);
+    }
+    publish(mouse_input,neutral_pad(),0);
+    __atomic_store_n(&reader_done[2],1,__ATOMIC_RELEASE);return 0;
 }
 static void *keyboard_mouse_worker(void*) {
     notify("ProCon 0.3: Independent keyboard and mouse readers.");
@@ -109,6 +142,8 @@ static void *keyboard_mouse_worker(void*) {
         int result=scePthreadCreate(&reader_threads[i],0,boot_reader,(void*)(uintptr_t)i,i?"procon-mouse":"procon-keyboard");
         if(result){error("Start input reader",result);__atomic_store_n(&reader_done[i],1,__ATOMIC_RELEASE);}
     }
-    while(!__atomic_load_n(&reader_done[0],__ATOMIC_ACQUIRE) || !__atomic_load_n(&reader_done[1],__ATOMIC_ACQUIRE))sceKernelUsleep(10000);
+    int tick=scePthreadCreate(&reader_threads[2],0,mouse_ticker,0,"procon-mouse-tick");
+    if(tick){error("Start mouse ticker",tick);__atomic_store_n(&reader_done[2],1,__ATOMIC_RELEASE);}
+    while(!__atomic_load_n(&reader_done[0],__ATOMIC_ACQUIRE) || !__atomic_load_n(&reader_done[1],__ATOMIC_ACQUIRE) || !__atomic_load_n(&reader_done[2],__ATOMIC_ACQUIRE))sceKernelUsleep(10000);
     __atomic_store_n(&kbm_done,1,__ATOMIC_RELEASE);return 0;
 }
