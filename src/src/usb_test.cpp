@@ -29,7 +29,7 @@ static void notify_status(bool connected) {
     sceKernelSendNotificationRequest(0,&r,sizeof(r),0);
 }
 static void error(const char *,int) {notify_status(false); }
-static int diag_budget=12;
+static int diag_budget=60;
 static void diag(const char *text) {
     if(!text || __atomic_fetch_sub(&diag_budget,1,__ATOMIC_ACQ_REL)<=0) return;
     OrbisNotificationRequest r; memset(&r,0,sizeof(r)); r.targetId=-1;
