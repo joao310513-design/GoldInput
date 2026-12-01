@@ -265,7 +265,7 @@ static void *boot_reader(void *argument) {
         }
         if(device.device.handle && !kb_polling) {
             uint8_t packet[64]={};int n=0;bool polled=false;
-            int result=p_sceUsbdInterruptTransfer(device.device.handle,device.device.in,packet,(index&&want>0)?want:(int)device.device.in_size,&n,index?kMousePollMs:kKeyboardPollMs);
+            int result=p_sceUsbdInterruptTransfer(device.device.handle,device.device.in,packet,index?(want>0?want:(int)device.device.in_size):8,&n,index?kMousePollMs:kKeyboardPollMs);
             now=sceKernelGetProcessTime();
             if(usb_timeout(result) && n==0) {
                 ++stats.timeouts;
