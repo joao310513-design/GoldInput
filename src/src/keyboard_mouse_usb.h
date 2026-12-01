@@ -3,7 +3,7 @@ static OrbisPthread kbm_thread;
 static int kbm_stop=0,kbm_done=0;
 // Notificacoes periodicas de diagnostico (ProCon 0.3 MOUSE packets=...). Troque para false para desligar.
 static const bool kDiag=true;
-static const int kMousePollMs=100;
+static const int kMousePollMs=4;
 static const int kKeyboardPollMs=20;
 
 // --- Estado compartilhado do mouse ---
@@ -21,8 +21,8 @@ static void mouse_reset(bool online) {
 
 
 // Debug: mostra na tela pacotes do mouse quando os botoes mudam (ou pacotes invalidos). So com kDiag=true.
-static void debug_packet(bool valid,unsigned buttons,const uint8_t *p,int n) {
-    Text t={};t.add("ProCon MOUSE ");
+static void debug_packet(bool valid,unsigned buttons,const uint8_t *p,int n,bool polled) {
+    Text t={};t.add("ProCon MOUSE ");t.add(polled?"GET ":"INT ");
     if(valid){t.add("btn=");t.number(buttons);} else t.add("BAD");
     t.add(" n=");t.number((uint32_t)(n<0?0:n));t.add("\nraw:");
     for(int i=0;i<n && i<10;++i){t.add(" ");t.number(p[i]);}
@@ -34,7 +34,38 @@ static void debug_open(unsigned in_size,unsigned rep,bool described,int want) {
     diag(t.data);
 }
 struct BootDevice {Device device;uint8_t protocol;bool claimed,switched,described;HidLayout mouse_layout;};
+// --- Thread propria que consulta os botoes do mouse (GET_REPORT) ---
+// Motivo: a leitura por interrupcao fica bloqueada com o mouse parado, entao a consulta nunca rodava.
+static volatile int poll_run=0;
+static OrbisPthread poll_thread;
+static BootDevice poll_dev={};
+static int poll_rep=9;
+static void *mouse_button_poller(void*) {
+    unsigned fails=0;
+    while(__atomic_load_n(&poll_run,__ATOMIC_ACQUIRE)) {
+        uint8_t p[64]={};
+        int got=p_sceUsbdControlTransfer(poll_dev.device.handle,0xa1,1,
+            0x0100|(poll_dev.mouse_layout.ids?(int)poll_dev.mouse_layout.id:0),
+            poll_dev.device.iface,p,poll_rep,20);
+        if(got>0) {
+            fails=0;
+            BootMouse input={};
+            if(decode_mouse_compatible(poll_dev.mouse_layout,poll_dev.described,p,(size_t)got,input)) {
+                mouse_enter();shared_motion.buttons=input.buttons;mouse_leave();
+            }
+        } else if(++fails==5 && kDiag) {
+            Text t={};t.add("ProCon MOUSE poll fails\nerr=");t.hex((uint32_t)got);diag(t.data);
+        }
+        sceKernelUsleep(8000);
+    }
+    return 0;
+}
+static void poll_stop() {
+    __atomic_store_n(&poll_run,0,__ATOMIC_RELEASE);
+    sceKernelUsleep(30000);
+}
 static void close_boot(BootDevice &b) {
+    poll_stop();
     if(b.device.handle) {
         if(b.switched)p_sceUsbdControlTransfer(b.device.handle,0x21,0x0b,b.protocol,b.device.iface,0,0,500);
         if(b.claimed)p_sceUsbdReleaseInterface(b.device.handle,b.device.iface);
@@ -76,7 +107,7 @@ static void *boot_reader(void *argument) {
     Driver kind=index?BOOT_MOUSE:BOOT_KEYBOARD;
     BootDevice device={};BootKeyboard keys={};MouseWindow motion={};
     BootStats &stats=boot_stats[index];Snapshot &output=index?mouse_input:keyboard_input;
-    uint64_t retry=0,last_valid=0,last_control=0,last_loop=0,max_gap=0;
+    uint64_t retry=0,last_valid=0,last_control=0,last_loop=0,max_gap=0,last_poll=0;unsigned poll_fail=0;
     uint64_t next_status=sceKernelGetProcessTime()+(index?25000000:15000000);
     unsigned summaries=0,dbg=0,rep=0;uint8_t last_buttons=0xff;int want=0;
     while(!stop_input()) {
@@ -86,16 +117,20 @@ static void *boot_reader(void *argument) {
             if(open_boot(device,kind) && index) {
                 __atomic_store_n(&mouse_online,1,__ATOMIC_RELEASE);
                 // Tamanho exato do relatorio do mouse: pede so isso ao USB, para o PS4 nao esperar encher o buffer.
+                poll_fail=0;
                 rep=device.described?(device.mouse_layout.ids?1u:0u)+((unsigned)device.mouse_layout.bits+7u)/8u:0u;
                 want=(int)device.device.in_size;
                 if(rep>0 && (int)rep<want)want=(int)rep;
+                poll_dev=device;poll_rep=(int)(rep>0?rep:9);
+                __atomic_store_n(&poll_run,1,__ATOMIC_RELEASE);
+                scePthreadCreate(&poll_thread,0,mouse_button_poller,0,"procon-mouse-poll");
                 if(kDiag)debug_open((unsigned)device.device.in_size,rep,device.described,want);
             }
             retry=sceKernelGetProcessTime()+2000000;
             last_valid=last_control=now;
         }
         if(device.device.handle) {
-            uint8_t packet[64]={};int n=0;
+            uint8_t packet[64]={};int n=0;bool polled=false;
             int result=p_sceUsbdInterruptTransfer(device.device.handle,device.device.in,packet,(index&&want>0)?want:(int)device.device.in_size,&n,index?kMousePollMs:kKeyboardPollMs);
             now=sceKernelGetProcessTime();
             if(usb_timeout(result) && n==0) {
@@ -104,6 +139,14 @@ static void *boot_reader(void *argument) {
                     last_control=now;
                     int got=p_sceUsbdControlTransfer(device.device.handle,0xa1,1,0x0100,device.device.iface,packet,8,20);
                     if(got==8){n=got;result=0;++stats.control;}
+                }
+                // Mouse: pacotes que so mudam o botao podem nao chegar pela interrupcao com o mouse parado.
+                // Pergunta o estado atual do mouse (GET_REPORT) a cada ~8 ms enquanto estiver parado.
+                if(index && rep>0 && poll_fail<5 && now-last_poll>=8000) {
+                    last_poll=now;
+                    int got=p_sceUsbdControlTransfer(device.device.handle,0xa1,1,0x0100|(device.mouse_layout.ids?(int)device.mouse_layout.id:0),device.device.iface,packet,(int)rep,20);
+                    if(got>0){n=got;result=0;polled=true;++stats.control;poll_fail=0;}
+                    else if(++poll_fail==5 && kDiag){Text t={};t.add("ProCon MOUSE GET_REPORT fails\nerr=");t.hex((uint32_t)got);diag(t.data);}
                 }
             }
             if(!result || (usb_timeout(result) && n>0)) {
@@ -115,8 +158,9 @@ static void *boot_reader(void *argument) {
                             size_t len=(off+step<=(size_t)n)?step:(size_t)n-off;
                             BootMouse input={};
                             bool one=decode_mouse_compatible(device.mouse_layout,device.described,packet+off,len,input);
+                            if(one && polled){input.x=0;input.y=0;}
                             if(one){mouse_enter();add_mouse(shared_motion,input);mouse_leave();valid=true;if(input.buttons || input.x || input.y)++stats.actions;}
-                            if(kDiag && dbg<40 && (!one || input.buttons!=last_buttons)) {++dbg;if(one)last_buttons=input.buttons;debug_packet(one,input.buttons,packet+off,(int)len);}
+                            if(kDiag && dbg<40 && (!one || input.buttons!=last_buttons)) {++dbg;if(one)last_buttons=input.buttons;debug_packet(one,input.buttons,packet+off,(int)len,polled);}
                         }
                     } else {
                         valid=decode_keyboard(packet,(size_t)n,keys);
