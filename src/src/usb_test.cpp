@@ -85,7 +85,14 @@ struct libusb_endpoint_descriptor {
     const unsigned char *extra; int extra_length;
 };
 static_assert(sizeof(libusb_endpoint_descriptor)==32,"USB descriptor ABI");
-struct Device { libusb_device_handle *handle; int iface,alt; uint8_t in,out,seq,in_size;uint16_t vid,pid;Driver driver;HidLayout hid; };
+struct Device {
+    libusb_device_handle *handle;
+    int iface,alt;
+    uint8_t in,out,seq,in_size;
+    uint16_t vid,pid;
+    Driver driver;
+    HidLayout hid;
+};
 struct BootStats {unsigned candidates,opened,valid,invalid,timeouts,actions,control;int error,stage;};
 static BootStats boot_stats[2]={};
 static bool find_device(Device &d,Driver wanted=NONE) {
