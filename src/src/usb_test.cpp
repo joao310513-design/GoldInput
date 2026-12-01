@@ -50,6 +50,10 @@ uint32_t g_pluginVersion=0x00000300;
 #define DECLARE(name) static decltype(&name) p_##name;
 USB_FUNCTIONS(DECLARE)
 #undef DECLARE
+// Opcionais (podem nao existir no PS4): checar e desanexar o driver do sistema de uma interface USB.
+// Se nao forem encontrados, ficam 0 e o plugin segue normalmente.
+static int (*p_kdrv_active)(libusb_device_handle*,int)=0;
+static int (*p_kdrv_detach)(libusb_device_handle*,int)=0;
 static int load_module(const char *name) {
     const char *sandbox=sceKernelGetFsSandboxRandomWord();
     if(!sandbox || !sandbox[0]) { error("Sandbox unavailable",-1); return -1; }
@@ -70,6 +74,8 @@ static bool load_usb() {
 #define RESOLVE(name) r=sceKernelDlsym(id,#name,(void**)&p_##name); if(r<0 || !p_##name) { error(#name,r); return false; }
     USB_FUNCTIONS(RESOLVE)
 #undef RESOLVE
+    if(sceKernelDlsym(id,"sceUsbdKernelDriverActive",(void**)&p_kdrv_active)<0)p_kdrv_active=0;
+    if(sceKernelDlsym(id,"sceUsbdDetachKernelDriver",(void**)&p_kdrv_detach)<0)p_kdrv_detach=0;
     return true;
 }
 #include "integration.h"

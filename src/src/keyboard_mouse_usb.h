@@ -3,6 +3,12 @@ static OrbisPthread kbm_thread;
 static int kbm_stop=0,kbm_done=0;
 // Notificacoes periodicas de diagnostico (ProCon 0.3 MOUSE packets=...). Troque para false para desligar.
 static const bool kDiag=true;
+// Teclado: true = le o teclado SO por GET_REPORT, na mesma thread que abriu o dispositivo (sem leitura por interrupcao).
+// Motivo: a consulta feita por OUTRA thread falha com 0x80240004 (testado no The Forest e no Black Ops 2).
+// Se o teclado parar de funcionar com true, volte para false (modo antigo, leitura por interrupcao).
+static const bool kKbPollOnly=true;
+// Tenta desanexar o driver do sistema da interface do teclado/mouse antes de reivindica-la (se o PS4 oferecer essa funcao).
+static const bool kTryDetach=true;
 static const int kMousePollMs=4;
 static const int kKeyboardPollMs=20;
 
@@ -148,9 +154,25 @@ static void close_boot(BootDevice &b,unsigned which) {
     }
     b={};
 }
+// Mostra se o sistema tem um driver ativo na interface e, se kTryDetach, tenta desanexa-lo. Uma vez por tipo (teclado/mouse).
+static void kdrv_probe(BootDevice &b,unsigned which) {
+    static unsigned done=0;
+    if(done&(1u<<which))return;
+    done|=1u<<which;
+    int active=-999,det=-999;
+    if(p_kdrv_active)active=p_kdrv_active(b.device.handle,b.device.iface);
+    if(kTryDetach && p_kdrv_detach && active>0)det=p_kdrv_detach(b.device.handle,b.device.iface);
+    if(kDiag) {
+        Text t={};t.add("ProCon ");t.add(which?"MOUSE":"KBD");t.add(" kdrv\nfn=");
+        t.number((p_kdrv_active?1u:0u)+(p_kdrv_detach?2u:0u));
+        t.add(" active=");t.hex((uint32_t)active);t.add(" detach=");t.hex((uint32_t)det);
+        diag(t.data);
+    }
+}
 static bool open_boot(BootDevice &b,Driver kind) {
     BootStats &stats=boot_stats[kind==BOOT_MOUSE?1:0];
     if(!find_device(b.device,kind))return false;
+    kdrv_probe(b,kind==BOOT_MOUSE?1u:0u);
     int r=p_sceUsbdClaimInterface(b.device.handle,b.device.iface);
     if(r){stats.stage=2;stats.error=r;error("Claim keyboard/mouse interface",r);close_boot(b,kind==BOOT_MOUSE?1u:0u);return false;}
     b.claimed=true;
@@ -185,17 +207,19 @@ static void *boot_reader(void *argument) {
     BootStats &stats=boot_stats[index];Snapshot &output=index?mouse_input:keyboard_input;
     uint64_t retry=0,last_valid=0,last_control=0,last_loop=0,max_gap=0,last_poll=0;unsigned poll_fail=0;
     uint64_t next_status=sceKernelGetProcessTime()+(index?25000000:15000000);
-    unsigned summaries=0,dbg=0,rep=0,kdbg=0;uint8_t last_buttons=0xff,last_raw[8]={};int want=0;
+    unsigned summaries=0,dbg=0,rep=0,kdbg=0,kpoll_fail=0;bool kb_poll_mode=kKbPollOnly;uint8_t last_buttons=0xff,last_raw[8]={};int want=0;
     while(!stop_input()) {
         uint64_t now=sceKernelGetProcessTime();
         if(!device.device.handle && now>=retry) {
             keys={};motion={};reset_output(index,output);
             bool opened=open_boot(device,kind);
             if(opened && !index) {
-                kb_dev=device;
+                kb_dev=device;kb_poll_mode=kKbPollOnly;kpoll_fail=0;
                 __atomic_store_n(&kb_online,1,__ATOMIC_RELEASE);
-                __atomic_store_n(&kb_poll_run,1,__ATOMIC_RELEASE);
-                scePthreadCreate(&kb_poll_thread,0,keyboard_poller,0,"procon-kbd-poll");
+                if(!kKbPollOnly) {
+                    __atomic_store_n(&kb_poll_run,1,__ATOMIC_RELEASE);
+                    scePthreadCreate(&kb_poll_thread,0,keyboard_poller,0,"procon-kbd-poll");
+                }
                 if(kDiag){Text t={};t.add("ProCon KBD open\nin_size=");t.number((unsigned)device.device.in_size);diag(t.data);}
             }
             if(opened && index) {
@@ -213,7 +237,33 @@ static void *boot_reader(void *argument) {
             retry=sceKernelGetProcessTime()+2000000;
             last_valid=last_control=now;
         }
-        if(device.device.handle) {
+        bool kb_polling=(!index && kb_poll_mode);
+        if(device.device.handle && kb_polling) {
+            uint8_t packet[64]={};
+            int got=p_sceUsbdControlTransfer(device.device.handle,0xa1,1,0x0100,device.device.iface,packet,8,20);
+            now=sceKernelGetProcessTime();
+            if(got==8) {
+                kpoll_fail=0;
+                if(decode_keyboard(packet,8,keys)) {
+                    kb_enter();shared_keys=keys;kb_leave();
+                    ++stats.valid;++stats.control;last_valid=now;
+                    Mapped input=map_keyboard(keys);if(input.buttons || input.lx!=128 || input.ly!=128)++stats.actions;
+                    if(kDiag && kdbg<20) {
+                        bool diff=false;for(int i=0;i<8;++i)if(packet[i]!=last_raw[i])diff=true;
+                        if(diff){++kdbg;for(int i=0;i<8;++i)last_raw[i]=packet[i];debug_kbd("GET",packet,8);}
+                    }
+                } else {++stats.invalid;keys={};kb_enter();shared_keys={};kb_leave();}
+            } else {
+                ++kpoll_fail;
+                if(kpoll_fail==5 && kDiag){Text t={};t.add("ProCon KBD getrep fails\nerr=");t.hex((uint32_t)got);diag(t.data);}
+                if(kpoll_fail>=25) {
+                    kb_poll_mode=false;
+                    if(kDiag){Text t={};t.add("ProCon KBD: back to interrupt mode");diag(t.data);}
+                }
+            }
+            sceKernelUsleep(7000);
+        }
+        if(device.device.handle && !kb_polling) {
             uint8_t packet[64]={};int n=0;bool polled=false;
             int result=p_sceUsbdInterruptTransfer(device.device.handle,device.device.in,packet,(index&&want>0)?want:(int)device.device.in_size,&n,index?kMousePollMs:kKeyboardPollMs);
             now=sceKernelGetProcessTime();
