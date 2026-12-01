@@ -126,7 +126,16 @@ static void *keyboard_poller(void*) {
     unsigned fails=0,logged=0;uint8_t last[8]={};
     while(__atomic_load_n(&kb_poll_run,__ATOMIC_ACQUIRE)) {
         uint8_t p[64]={};
-        int got=p_sceUsbdControlTransfer(kb_dev.device.handle,0xa1,1,0x0100,kb_dev.device.iface,p,8,20);
+        if(got>0) {
+    kpoll_fail=0;
+
+    bool decoded = device.generic_keyboard
+        ? decode_keyboard_report(
+            device.keyboard_layout,packet,(size_t)got,keys
+          )
+        : decode_keyboard(packet,(size_t)got,keys);
+
+    if(decoded) {
         if(got==8) {
             __atomic_add_fetch(&kb_poll_ok,1,__ATOMIC_RELAXED);fails=0;
             bool changed=false;
