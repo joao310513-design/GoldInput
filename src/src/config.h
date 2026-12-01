@@ -2,8 +2,8 @@
 #include <string.h>
 #include <stddef.h>
 static inline int merge_config(const char *src,char *dst,size_t capacity) {
-    const char *entry="/data/GoldHEN/plugins/procon_loader_02.prx\n";
-    if(strstr(src,"procon_loader_02.prx")) return 1;
+    const char *entry="/data/GoldHEN/plugins/goldinput_loader.prx\n";
+    if(strstr(src,"goldinput_loader.prx")) return 1;
     size_t n=strlen(src),insert=n; bool found=false;
     for(size_t start=0;start<n;) {
         size_t end=start; while(end<n && src[end]!='\n') ++end;
@@ -36,7 +36,7 @@ static inline int remove_procon(const char *src,char *dst,size_t capacity) {
         size_t left=start; while(left<end && (src[left]==' ' || src[left]=='\t')) ++left;
         size_t key_end=left;
         while(key_end<end && src[key_end]!='=' && src[key_end]!=' ' && src[key_end]!='\t' && src[key_end]!='\r') ++key_end;
-        const char *paths[]={"/data/GoldHEN/plugins/procon_usb.prx","/data/GoldHEN/plugins/procon_loader_02.prx"};
+        const char *paths[]={"/data/GoldHEN/plugins/procon_usb.prx","/data/GoldHEN/plugins/procon_loader_02.prx","/data/GoldHEN/plugins/goldinput_loader.prx"};
         bool match=false;
         for(unsigned i=0;i<2;++i) if(key_end-left==strlen(paths[i]) && !memcmp(src+left,paths[i],key_end-left)) match=true;
         if(match) ++removed;
