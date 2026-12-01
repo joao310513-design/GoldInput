@@ -3,7 +3,7 @@ static OrbisPthread kbm_thread;
 static int kbm_stop=0,kbm_done=0;
 // Notificacoes periodicas de diagnostico (ProCon 0.3 MOUSE packets=...). Troque para false para desligar.
 static const bool kDiag=true;
-static const int kMousePollMs=2;
+static const int kMousePollMs=100;
 static const int kKeyboardPollMs=20;
 
 // --- Estado compartilhado do mouse ---
@@ -19,6 +19,15 @@ static void mouse_reset(bool online) {
     __atomic_store_n(&mouse_online,online?1:0,__ATOMIC_RELEASE);
 }
 
+
+// Debug: mostra na tela pacotes do mouse quando os botoes mudam (ou pacotes invalidos). So com kDiag=true.
+static void debug_packet(bool valid,unsigned buttons,const uint8_t *p,int n) {
+    Text t={};t.add("ProCon MOUSE ");
+    if(valid){t.add("btn=");t.number(buttons);} else t.add("BAD");
+    t.add(" n=");t.number((uint32_t)(n<0?0:n));t.add("\nraw:");
+    for(int i=0;i<n && i<10;++i){t.add(" ");t.number(p[i]);}
+    diag(t.data);
+}
 struct BootDevice {Device device;uint8_t protocol;bool claimed,switched,described;HidLayout mouse_layout;};
 static void close_boot(BootDevice &b) {
     if(b.device.handle) {
@@ -64,12 +73,13 @@ static void *boot_reader(void *argument) {
     BootStats &stats=boot_stats[index];Snapshot &output=index?mouse_input:keyboard_input;
     uint64_t retry=0,last_valid=0,last_control=0,last_loop=0,max_gap=0;
     uint64_t next_status=sceKernelGetProcessTime()+(index?25000000:15000000);
-    unsigned summaries=0;
+    unsigned summaries=0,dbg=0;uint8_t last_buttons=0xff;
     while(!stop_input()) {
         uint64_t now=sceKernelGetProcessTime();
         if(!device.device.handle && now>=retry) {
             keys={};motion={};reset_output(index,output);
-            open_boot(device,kind);retry=sceKernelGetProcessTime()+2000000;
+            if(open_boot(device,kind) && index)__atomic_store_n(&mouse_online,1,__ATOMIC_RELEASE);
+            retry=sceKernelGetProcessTime()+2000000;
             last_valid=last_control=now;
         }
         if(device.device.handle) {
@@ -90,6 +100,7 @@ static void *boot_reader(void *argument) {
                     if(index) {
                         BootMouse input={};valid=decode_mouse_compatible(device.mouse_layout,device.described,packet,(size_t)n,input);
                         if(valid){mouse_enter();add_mouse(shared_motion,input);mouse_leave();if(input.buttons || input.x || input.y)++stats.actions;}
+                        if(kDiag && dbg<40 && (!valid || input.buttons!=last_buttons)) {++dbg;if(valid)last_buttons=input.buttons;debug_packet(valid,input.buttons,packet,n);}
                     } else {
                         valid=decode_keyboard(packet,(size_t)n,keys);
                         if(valid){Mapped input=map_keyboard(keys);if(input.buttons || input.lx!=128 || input.ly!=128)++stats.actions;}
