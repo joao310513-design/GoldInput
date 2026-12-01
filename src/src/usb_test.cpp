@@ -30,7 +30,7 @@ static void notify_status(bool connected) {
 }
 static void error(const char *,int) {notify_status(false); }
 static int diag_budget=60;
-static void diag(const char *text) {
+static void diag(const char *) {
     if(!text || __atomic_fetch_sub(&diag_budget,1,__ATOMIC_ACQ_REL)<=0) return;
     OrbisNotificationRequest r; memset(&r,0,sizeof(r)); r.targetId=-1;
     size_t i=0; while(text[i] && i+1<sizeof(r.message)) { r.message[i]=text[i]; ++i; }
