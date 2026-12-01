@@ -174,6 +174,7 @@ static bool stop_input() {
 }
 // Zera a saida: teclado publica neutro direto; mouse zera o estado compartilhado (o ticker publica).
 static void reset_output(unsigned index,Snapshot &output) {
+    (void)output;
     if(index)mouse_reset(false);
     else kb_reset(false);
 }
