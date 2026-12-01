@@ -28,6 +28,11 @@ static void debug_packet(bool valid,unsigned buttons,const uint8_t *p,int n) {
     for(int i=0;i<n && i<10;++i){t.add(" ");t.number(p[i]);}
     diag(t.data);
 }
+static void debug_open(unsigned in_size,unsigned rep,bool described,int want) {
+    Text t={};t.add("ProCon MOUSE open\nin_size=");t.number(in_size);t.add(" rep=");t.number(rep);
+    t.add(" desc=");t.number(described?1u:0u);t.add(" want=");t.number((uint32_t)want);
+    diag(t.data);
+}
 struct BootDevice {Device device;uint8_t protocol;bool claimed,switched,described;HidLayout mouse_layout;};
 static void close_boot(BootDevice &b) {
     if(b.device.handle) {
@@ -73,18 +78,25 @@ static void *boot_reader(void *argument) {
     BootStats &stats=boot_stats[index];Snapshot &output=index?mouse_input:keyboard_input;
     uint64_t retry=0,last_valid=0,last_control=0,last_loop=0,max_gap=0;
     uint64_t next_status=sceKernelGetProcessTime()+(index?25000000:15000000);
-    unsigned summaries=0,dbg=0;uint8_t last_buttons=0xff;
+    unsigned summaries=0,dbg=0,rep=0;uint8_t last_buttons=0xff;int want=0;
     while(!stop_input()) {
         uint64_t now=sceKernelGetProcessTime();
         if(!device.device.handle && now>=retry) {
             keys={};motion={};reset_output(index,output);
-            if(open_boot(device,kind) && index)__atomic_store_n(&mouse_online,1,__ATOMIC_RELEASE);
+            if(open_boot(device,kind) && index) {
+                __atomic_store_n(&mouse_online,1,__ATOMIC_RELEASE);
+                // Tamanho exato do relatorio do mouse: pede so isso ao USB, para o PS4 nao esperar encher o buffer.
+                rep=device.described?(device.mouse_layout.ids?1u:0u)+((unsigned)device.mouse_layout.bits+7u)/8u:0u;
+                want=(int)device.device.in_size;
+                if(rep>0 && (int)rep<want)want=(int)rep;
+                if(kDiag)debug_open((unsigned)device.device.in_size,rep,device.described,want);
+            }
             retry=sceKernelGetProcessTime()+2000000;
             last_valid=last_control=now;
         }
         if(device.device.handle) {
             uint8_t packet[64]={};int n=0;
-            int result=p_sceUsbdInterruptTransfer(device.device.handle,device.device.in,packet,device.device.in_size,&n,index?kMousePollMs:kKeyboardPollMs);
+            int result=p_sceUsbdInterruptTransfer(device.device.handle,device.device.in,packet,(index&&want>0)?want:(int)device.device.in_size,&n,index?kMousePollMs:kKeyboardPollMs);
             now=sceKernelGetProcessTime();
             if(usb_timeout(result) && n==0) {
                 ++stats.timeouts;
@@ -98,9 +110,14 @@ static void *boot_reader(void *argument) {
                 bool valid=false;
                 if(n>=0 && n<=64) {
                     if(index) {
-                        BootMouse input={};valid=decode_mouse_compatible(device.mouse_layout,device.described,packet,(size_t)n,input);
-                        if(valid){mouse_enter();add_mouse(shared_motion,input);mouse_leave();if(input.buttons || input.x || input.y)++stats.actions;}
-                        if(kDiag && dbg<40 && (!valid || input.buttons!=last_buttons)) {++dbg;if(valid)last_buttons=input.buttons;debug_packet(valid,input.buttons,packet,n);}
+                        size_t step=(rep>0 && (size_t)n>rep)?(size_t)rep:(size_t)n;
+                        for(size_t off=0;off<(size_t)n;off+=step) {
+                            size_t len=(off+step<=(size_t)n)?step:(size_t)n-off;
+                            BootMouse input={};
+                            bool one=decode_mouse_compatible(device.mouse_layout,device.described,packet+off,len,input);
+                            if(one){mouse_enter();add_mouse(shared_motion,input);mouse_leave();valid=true;if(input.buttons || input.x || input.y)++stats.actions;}
+                            if(kDiag && dbg<40 && (!one || input.buttons!=last_buttons)) {++dbg;if(one)last_buttons=input.buttons;debug_packet(one,input.buttons,packet+off,(int)len);}
+                        }
                     } else {
                         valid=decode_keyboard(packet,(size_t)n,keys);
                         if(valid){Mapped input=map_keyboard(keys);if(input.buttons || input.lx!=128 || input.ly!=128)++stats.actions;}
