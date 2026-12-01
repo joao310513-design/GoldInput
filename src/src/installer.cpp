@@ -62,7 +62,7 @@ static bool remove_old_plugin() {
     return true;
 }
 static bool install(bool diagnostic) {
-    const char *ini="/data/GoldHEN/plugins.ini",*prx="/data/GoldHEN/plugins/procon_loader_02.prx";
+    const char *ini="/data/GoldHEN/plugins.ini",*prx="/data/GoldHEN/plugins/goldinput_loader.prx";
     int fd=sceKernelOpen(ini,0,0); size_t used=0;
     if(fd<0 && (unsigned)fd!=0x80020002) return fail("Open plugins.ini",fd);
     if(fd>=0) {
@@ -93,14 +93,14 @@ static bool install(bool diagnostic) {
         if(!write_file(tmpini,merged,strlen(merged))) return false;
         r=sceKernelRename(tmpini,ini); return r<0 ? fail("Disable ProCon",r) : true;
     }
-    fd=sceKernelOpen("/app0/procon_loader_02.prx",0,0);
+    fd=sceKernelOpen("/app0/goldinput_loader.prx",0,0);
     if(fd<0) return fail("Open plugin in PKG",fd);
     static char binary[262144]; size_t bytes=0; int n=0;
     while(bytes<sizeof(binary) && (n=sceKernelRead(fd,binary+bytes,sizeof(binary)-bytes))>0) bytes+=n;
     sceKernelClose(fd);
     if(n<0 || bytes<32 || bytes==sizeof(binary)) return fail("Read plugin from PKG",n);
     if(!backup(prx,suffix)) return false;
-    const char *tmpprx="/data/GoldHEN/plugins/procon_loader_02.prx.new";
+    const char *tmpprx="/data/GoldHEN/plugins/goldinput_loader.prx.new";
     if(!write_file(tmpprx,binary,bytes) || !write_file(tmpini,merged,strlen(merged))) return false;
     r=sceKernelRename(tmpprx,prx); if(r<0) return fail("Install PRX",r);
     r=sceKernelRename(tmpini,ini); if(r<0) return fail("Enable configuration (PRX already copied)",r);
@@ -108,14 +108,14 @@ static bool install(bool diagnostic) {
 }
 static int run_installer() {
     if(sceSysmoduleLoadModule(ORBIS_SYSMODULE_MESSAGE_DIALOG)<0 || sceCommonDialogInitialize()<0) return 1;
-    if(show("ProCon 0.3\nEXPERIMENTAL USB INPUT SUPPORT\nmade by @nickyrmldy\n\nClose games and disable GoldHEN plugins while updating.\nPress OK and wait for installation confirmation.\nThen close this app and enable plugins in GoldHEN.\n\n> Keep the DualShock connected for ProCon to work")!=1) return 1;
+    if(show("GoldInput 0.1\nEXPERIMENTAL USB INPUT SUPPORT\nfork feita por @loyolajota\n\nFeche os Jogos e Desative os pluins do GoldHEN antes de instalar.\nAperte OK e espere a confirmação da instalação.\n Depois feche este app e ative os plugins no GoldHEN.\n\n> Mantenha o DualShock conectado para o GoldInput funcionar")!=1) return 1;
     if(!install(false)) {
-        char screen[600]; snprintf(screen,sizeof(screen),"Could not disable ProCon!\nDisable plugins in GoldHEN\n\n%s",error); show(screen); return 1;
+        char screen[600]; snprintf(screen,sizeof(screen),"Não foi possível desabilitar o GoldInput!\nDesative os plugins no GoldHEN\n\n%s",error); show(screen); return 1;
     }
     if(!remove_old_plugin()) {
-        char screen[600]; snprintf(screen,sizeof(screen),"The old plugin was disabled, but it could not be completely removed.\nNew plugin not installed.\n\n%s\nTake a photo of this screen.",error); show(screen); return 1;
+        char screen[600]; snprintf(screen,sizeof(screen),"O Antigo plugin foi desabilitado, mas não foi removido completamente.\nNovo plugin não foi instalado.\n\n%s\nTire uma foto desta tela.",error); show(screen); return 1;
     }
-    if(install(true)) show("ProCon 0.3\nPlugin installed successfully.\n\n1. Close this app using the PS button.\n2. Enable plugins in GoldHEN.\n3. Connect supported USB input devices.\n4. Keep the DualShock connected and launch a game.\n\nNew input drivers are experimental and untested on PS4.\nThis app will remain open until you close it.");
+    if(install(true)) show("GoldInput 0.1\nPlugin instalado com sucesso.\n\n1. Feche este app usando o Botão PS.\n2. Ative os plugins no GoldHEN.\n3. Conecte dispositivos USB Suportados.\n4. Mantenha o DualShock conectado e Abra o Jogo.\n\nNovos Drivers são experimentais e não foram testados no PS4.\nEsse app vai continuar aberto até você fecha-lo.");
     else { char screen[600]; snprintf(screen,sizeof(screen),"Plugin not installed\n%s",error); show(screen); }
     return 0;
 }
