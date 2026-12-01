@@ -8,7 +8,7 @@ int main() {
     assert(!strcmp(out,"[default]\r\n/keep.prx=true\r\n[CUSA14409]\r\n/another.prx=false\r\n"));
     assert(remove_procon(out,out2,sizeof(out2))==0 && !strcmp(out,out2));
     assert(merge_config(out,out2,sizeof(out2))==0);
-    assert(strstr(out2,"[default]\r\n/data/GoldHEN/plugins/procon_loader_02.prx\n/keep.prx=true"));
+    assert(strstr(out2,"[default]\r\n/data/GoldHEN/plugins/goldinput_loader.prx\n/keep.prx=true"));
     assert(strstr(out2,"[CUSA14409]\r\n/another.prx=false"));
     assert(remove_procon(out2,out,sizeof(out))==1);
     const char *mixed="[default]\n /data/GoldHEN/plugins/procon_usb.prx = true\n# /data/GoldHEN/plugins/procon_usb.prx\n/data/GoldHEN/plugins/procon_usb.prx.other\n\t/data/GoldHEN/plugins/goldinput_loader.prx=false";
