@@ -6,7 +6,7 @@ static const bool kDiag=true;
 // Teclado: true = le o teclado SO por GET_REPORT, na mesma thread que abriu o dispositivo (sem leitura por interrupcao).
 // Motivo: a consulta feita por OUTRA thread falha com 0x80240004 (testado no The Forest e no Black Ops 2).
 // Se o teclado parar de funcionar com true, volte para false (modo antigo, leitura por interrupcao).
-static const bool kKbPollOnly=true;
+static const bool kKbPollOnly=false;
 // Tenta desanexar o driver do sistema da interface do teclado/mouse antes de reivindica-la (se o PS4 oferecer essa funcao).
 static const bool kTryDetach=true;
 static const int kMousePollMs=4;
@@ -265,7 +265,9 @@ static void *boot_reader(void *argument) {
         }
         if(device.device.handle && !kb_polling) {
             uint8_t packet[64]={};int n=0;bool polled=false;
-            int result=p_sceUsbdInterruptTransfer(device.device.handle,device.device.in,packet,index?(want>0?want:(int)device.device.in_size):8,&n,index?kMousePollMs:kKeyboardPollMs);
+            int read_size=index?(want>0?want:(int)device.device.in_size):(device.device.in_size>0?(int)device.device.in_size:8);
+            if(read_size>64)read_size=64;
+            int result=p_sceUsbdInterruptTransfer(device.device.handle,device.device.in,packet,read_size,&n,index?kMousePollMs:kKeyboardPollMs);
             now=sceKernelGetProcessTime();
             if(usb_timeout(result) && n==0) {
                 ++stats.timeouts;
