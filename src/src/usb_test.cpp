@@ -145,10 +145,26 @@ static bool find_device(Device &d,Driver wanted=NONE) {
                 if(stats)++stats->opened;
                 HidLayout layout={};
                 if(driver==GENERIC_HID) {
-                    uint8_t report[1024]={};
-                    int length=p_sceUsbdControlTransfer(handle,0x81,6,0x2200,a.bInterfaceNumber,report,sizeof(report),500);
-                    if(length<=0 || length>=(int)sizeof(report) || !parse_hid(report,(size_t)length,layout)){p_sceUsbdClose(handle);continue;}
-                }
+    uint8_t report[1024]={};
+
+    int length=p_sceUsbdControlTransfer(
+        handle,0x81,6,0x2200,
+        a.bInterfaceNumber,
+        report,sizeof(report),500
+    );
+
+    if(length<=0 || length>=(int)sizeof(report)) {
+        p_sceUsbdClose(handle);
+        continue;
+    }
+
+    if(wanted==NONE || wanted==BOOT_MOUSE) {
+        if(!parse_hid(report,(size_t)length,layout)) {
+            p_sceUsbdClose(handle);
+            continue;
+        }
+    }
+}
                 d.handle=handle;d.iface=a.bInterfaceNumber;d.alt=0;d.in=in;d.out=out;d.in_size=in_size;
                 d.vid=desc.idVendor;d.pid=desc.idProduct;d.driver=driver;d.hid=layout;
                 Text t={};t.add("ProCon 0.3: ");t.add(driver_name(driver));t.add(" VID=");t.hex(d.vid);t.add(" PID=");t.hex(d.pid);t.add(" iface=");t.number((uint32_t)d.iface);t.add(" ep=");t.hex(d.in);{static unsigned seen=0;unsigned bit=1u<<(unsigned)driver;if(!(seen&bit)){seen|=bit;diag(t.data);}}
