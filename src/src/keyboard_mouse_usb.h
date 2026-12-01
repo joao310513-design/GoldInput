@@ -163,7 +163,7 @@ static void kdrv_probe(BootDevice &b,unsigned which) {
     done|=1u<<which;
     int active=-999,det=-999;
     if(p_kdrv_active)active=p_kdrv_active(b.device.handle,b.device.iface);
-    if(kTryDetach && p_kdrv_detach && active>0)det=p_kdrv_detach(b.device.handle,b.device.iface);
+    if(kTryDetach && which==0 && p_kdrv_detach && active>0)det=p_kdrv_detach(b.device.handle,b.device.iface); // so no teclado: o mouse nunca e desanexado
     if(kDiag) {
         Text t={};t.add("ProCon ");t.add(which?"MOUSE":"KBD");t.add(" kdrv\nfn=");
         t.number((p_kdrv_active?1u:0u)+(p_kdrv_detach?2u:0u));
