@@ -35,5 +35,5 @@ assert set(imports)==allowed,imports
 for name in exports: assert any(line.endswith(' '+name) and ' UND ' not in line for line in symbols.splitlines()),name
 (build/'imports-verified.txt').write_text(symbols,encoding='utf-8')
 run(sdk/'bin/windows/create-fself.exe','-in='+str(build/'diagnostic.elf'),
-    '-out='+str(build/'diagnostic.oelf'),'--lib='+str(build/'procon_loader_02.prx'),'--paid','0x3800000000000011')
+    '-out='+str(build/'diagnostic.oelf'),'--lib='+str(build/'goldinput_loader.prx'),'--paid','0x3800000000000011')
 print('Diagnostic built: kernel-only imports and required plugin exports verified.')
