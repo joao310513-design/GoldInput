@@ -38,7 +38,7 @@ static inline int remove_procon(const char *src,char *dst,size_t capacity) {
         while(key_end<end && src[key_end]!='=' && src[key_end]!=' ' && src[key_end]!='\t' && src[key_end]!='\r') ++key_end;
         const char *paths[]={"/data/GoldHEN/plugins/procon_usb.prx","/data/GoldHEN/plugins/procon_loader_02.prx","/data/GoldHEN/plugins/goldinput_loader.prx"};
         bool match=false;
-        for(unsigned i=0;i<2;++i) if(key_end-left==strlen(paths[i]) && !memcmp(src+left,paths[i],key_end-left)) match=true;
+        for(unsigned i=0;i<3;++i) if(key_end-left==strlen(paths[i]) && !memcmp(src+left,paths[i],key_end-left)) match=true;
         if(match) ++removed;
         else {
             size_t len=next-start;
