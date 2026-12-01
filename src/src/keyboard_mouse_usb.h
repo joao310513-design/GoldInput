@@ -317,7 +317,16 @@ static void *boot_reader(void *argument) {
                 ++stats.timeouts;
                 if(!index && now-last_valid>=500000 && now-last_control>=500000) {
                     last_control=now;
-                    int got=p_sceUsbdControlTransfer(device.device.handle,0xa1,1,0x0100,device.device.iface,packet,8,20);
+                    if(got>0) {
+    kpoll_fail=0;
+
+    bool decoded = device.generic_keyboard
+        ? decode_keyboard_report(
+            device.keyboard_layout,packet,(size_t)got,keys
+          )
+        : decode_keyboard(packet,(size_t)got,keys);
+
+    if(decoded) {
                     if(got==8){n=got;result=0;++stats.control;}
                 }
                 // Mouse: pacotes que so mudam o botao podem nao chegar pela interrupcao com o mouse parado.
