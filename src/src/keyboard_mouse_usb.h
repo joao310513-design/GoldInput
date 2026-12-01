@@ -155,7 +155,11 @@ static void kb_poll_stop() {
 static void close_boot(BootDevice &b,unsigned which) {
     if(which)poll_stop(); else kb_poll_stop();
     if(b.device.handle) {
-        if(b.switched)p_sceUsbdControlTransfer(b.device.handle,0x21,0x0b,b.protocol,b.device.iface,0,0,500);
+        if(b.switched && !b.generic_keyboard)
+    p_sceUsbdControlTransfer(
+        b.device.handle,0x21,0x0b,b.protocol,
+        b.device.iface,0,0,500
+    );
         if(b.claimed)p_sceUsbdReleaseInterface(b.device.handle,b.device.iface);
         p_sceUsbdClose(b.device.handle);
     }
