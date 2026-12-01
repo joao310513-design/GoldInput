@@ -55,7 +55,14 @@ static void debug_open(unsigned in_size,unsigned rep,bool described,int want) {
     t.add(" desc=");t.number(described?1u:0u);t.add(" want=");t.number((uint32_t)want);
     diag(t.data);
 }
-struct BootDevice {Device device;uint8_t protocol;bool claimed,switched,described;HidLayout mouse_layout;};
+struct BootDevice {
+    Device device;
+    uint8_t protocol;
+    bool claimed,switched,described;
+    bool generic_keyboard;
+    HidLayout mouse_layout;
+    KbdLayout keyboard_layout;
+};
 // A consulta GET_REPORT deste mouse devolve so o corpo (8 bytes), sem o byte de ID (rep=9).
 // Acrescenta o ID de volta para o decodificador aceitar o pacote.
 static int fix_report(uint8_t *p,int got,int want,const HidLayout &l) {
