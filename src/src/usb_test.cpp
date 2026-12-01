@@ -85,17 +85,10 @@ struct libusb_endpoint_descriptor {
     const unsigned char *extra; int extra_length;
 };
 static_assert(sizeof(libusb_endpoint_descriptor)==32,"USB descriptor ABI");
-struct Device {
-    libusb_device_handle *handle;
-    int iface,alt;
-    uint8_t in,out,seq,in_size;
-    uint16_t vid,pid;
-    Driver driver;
-    HidLayout hid;
-};
+struct Device { libusb_device_handle *handle; int iface,alt; uint8_t in,out,seq,in_size;uint16_t vid,pid;Driver driver;HidLayout hid; };
 struct BootStats {unsigned candidates,opened,valid,invalid,timeouts,actions,control;int error,stage;};
 static BootStats boot_stats[2]={};
-static bool find_device(Device &d,Driver wanted=NONE) {
+static bool find_device(Device &d,Driver wanted=NONE,bool skip_mouse_combo=false) {
     libusb_device **list=0;int count=p_sceUsbdGetDeviceList(&list);
     if(count<0){error("List USB",count);return false;}
     for(int i=0;i<count && !d.handle;++i) {
@@ -103,31 +96,30 @@ static bool find_device(Device &d,Driver wanted=NONE) {
         if(p_sceUsbdGetDeviceDescriptor(list[i],&desc)<0)continue;
         libusb_config_descriptor *cfg=0;
         if(p_sceUsbdGetActiveConfigDescriptor(list[i],&cfg)<0 || !cfg)continue;
+        // Teclado: pula dispositivos que tambem tem interface de MOUSE (ex.: mouse gamer com interface extra de teclado para macros).
+        if(skip_mouse_combo && wanted==BOOT_KEYBOARD) {
+            bool has_mouse=false;
+            for(int j2=0;j2<cfg->bNumInterfaces && !has_mouse;++j2) {
+                const libusb_interface &it2=cfg->interface[j2];
+                for(int k2=0;k2<it2.num_altsetting;++k2) {
+                    const libusb_interface_descriptor &b2=it2.altsetting[k2];
+                    if(b2.bInterfaceClass==3 && b2.bInterfaceSubClass==1 && b2.bInterfaceProtocol==2){has_mouse=true;break;}
+                }
+            }
+            if(has_mouse){p_sceUsbdFreeConfigDescriptor(cfg);continue;}
+        }
         for(int j=0;j<cfg->bNumInterfaces && !d.handle;++j) {
             const libusb_interface &it=cfg->interface[j];
             for(int k=0;k<it.num_altsetting && !d.handle;++k) {
                 const libusb_interface_descriptor &a=it.altsetting[k];
                 Driver driver=identify_driver(desc.idVendor,desc.idProduct,a.bInterfaceClass,a.bInterfaceSubClass,a.bInterfaceProtocol,a.bInterfaceNumber);
                 if(wanted!=NONE) {
-    driver=NONE;
-
-    if(a.bInterfaceClass==3) {
-        if(wanted==BOOT_KEYBOARD &&
-           ((a.bInterfaceSubClass==1 && a.bInterfaceProtocol==1) ||
-            (a.bInterfaceSubClass==0 && a.bInterfaceProtocol==0))) {
-            driver = (a.bInterfaceSubClass==1)
-                ? BOOT_KEYBOARD : GENERIC_HID;
-        }
-
-        if(wanted==BOOT_MOUSE &&
-           a.bInterfaceSubClass==1 &&
-           a.bInterfaceProtocol==2) {
-            driver=BOOT_MOUSE;
-        }
-    }
-
-    if(driver!=wanted && !(wanted==BOOT_KEYBOARD && driver==GENERIC_HID))
-        continue;
+                    driver=NONE;
+                    if(a.bInterfaceClass==3 && a.bInterfaceSubClass==1) {
+                        if(a.bInterfaceProtocol==1)driver=BOOT_KEYBOARD;
+                        if(a.bInterfaceProtocol==2)driver=BOOT_MOUSE;
+                    }
+                    if(driver!=wanted)continue;
                 }
                 if(driver==NONE || a.bAlternateSetting)continue;
                 BootStats *stats=wanted==NONE?0:&boot_stats[wanted==BOOT_MOUSE?1:0];
@@ -145,26 +137,10 @@ static bool find_device(Device &d,Driver wanted=NONE) {
                 if(stats)++stats->opened;
                 HidLayout layout={};
                 if(driver==GENERIC_HID) {
-    uint8_t report[1024]={};
-
-    int length=p_sceUsbdControlTransfer(
-        handle,0x81,6,0x2200,
-        a.bInterfaceNumber,
-        report,sizeof(report),500
-    );
-
-    if(length<=0 || length>=(int)sizeof(report)) {
-        p_sceUsbdClose(handle);
-        continue;
-    }
-
-    if(wanted==NONE || wanted==BOOT_MOUSE) {
-        if(!parse_hid(report,(size_t)length,layout)) {
-            p_sceUsbdClose(handle);
-            continue;
-        }
-    }
-}
+                    uint8_t report[1024]={};
+                    int length=p_sceUsbdControlTransfer(handle,0x81,6,0x2200,a.bInterfaceNumber,report,sizeof(report),500);
+                    if(length<=0 || length>=(int)sizeof(report) || !parse_hid(report,(size_t)length,layout)){p_sceUsbdClose(handle);continue;}
+                }
                 d.handle=handle;d.iface=a.bInterfaceNumber;d.alt=0;d.in=in;d.out=out;d.in_size=in_size;
                 d.vid=desc.idVendor;d.pid=desc.idProduct;d.driver=driver;d.hid=layout;
                 Text t={};t.add("ProCon 0.3: ");t.add(driver_name(driver));t.add(" VID=");t.hex(d.vid);t.add(" PID=");t.hex(d.pid);t.add(" iface=");t.number((uint32_t)d.iface);t.add(" ep=");t.hex(d.in);{static unsigned seen=0;unsigned bit=1u<<(unsigned)driver;if(!(seen&bit)){seen|=bit;diag(t.data);}}
