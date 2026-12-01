@@ -1,6 +1,11 @@
 #pragma once
 static OrbisPthread kbm_thread;
 static int kbm_stop=0,kbm_done=0;
+// Notificacoes periodicas de diagnostico (ProCon 0.3 MOUSE packets=...). Troque para false para desligar.
+static const bool kDiag=true;
+// Timeout (ms) do poll USB. Mouse precisa ser curto para o snapshot nao ficar velho com o mouse parado.
+static const int kMousePollMs=2;
+static const int kKeyboardPollMs=20;
 struct BootDevice {Device device;uint8_t protocol;bool claimed,switched,described;HidLayout mouse_layout;};
 static void close_boot(BootDevice &b) {
     if(b.device.handle) {
@@ -51,7 +56,7 @@ static void *boot_reader(void *argument) {
         }
         if(device.device.handle) {
             uint8_t packet[64]={};int n=0;
-            int result=p_sceUsbdInterruptTransfer(device.device.handle,device.device.in,packet,device.device.in_size,&n,20);
+            int result=p_sceUsbdInterruptTransfer(device.device.handle,device.device.in,packet,device.device.in_size,&n,index?kMousePollMs:kKeyboardPollMs);
             now=sceKernelGetProcessTime();
             if(usb_timeout(result) && n==0) {
                 ++stats.timeouts;
@@ -86,7 +91,7 @@ static void *boot_reader(void *argument) {
             if(last_loop && now-last_loop>max_gap)max_gap=now-last_loop;
             last_loop=now;
         } else {last_loop=0;publish(output,neutral_pad(),0);}
-        if(summaries<4 && now>=next_status) {
+        if(kDiag && summaries<4 && now>=next_status) {
             Text t={};t.add("ProCon 0.3 ");t.add(index?"MOUSE":"KEYBOARD");
             t.add("\npackets=");t.number(stats.valid);t.add(" active=");t.number(stats.actions);
             t.add("\ngap_ms=");t.number((uint32_t)(max_gap/1000));t.add(" bad=");t.number(stats.invalid);
