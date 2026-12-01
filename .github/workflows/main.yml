@@ -1,4 +1,4 @@
-name: Build ProCon diagnostic
+name: Build GoldInput
 
 on:
   workflow_dispatch:
@@ -41,7 +41,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ProCon-diagnostic
+          name: GoldInput
           path: |
             src/build/*.pkg
             src/build/procon_loader_02.prx
