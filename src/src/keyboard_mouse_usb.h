@@ -50,18 +50,25 @@ static volatile int poll_run=0;
 static OrbisPthread poll_thread;
 static BootDevice poll_dev={};
 static int poll_rep=9;
+static uint32_t poll_ok=0,poll_bad=0;static uint64_t poll_last_ok=0,poll_max_call=0;static int poll_cur_btn=-1;
 static void *mouse_button_poller(void*) {
     unsigned fails=0,logged=0;int last_btn=-1;
     while(__atomic_load_n(&poll_run,__ATOMIC_ACQUIRE)) {
         uint8_t p[64]={};
+        uint64_t t0=sceKernelGetProcessTime();
         int got=p_sceUsbdControlTransfer(poll_dev.device.handle,0xa1,1,
             0x0100|(poll_dev.mouse_layout.ids?(int)poll_dev.mouse_layout.id:0),
             poll_dev.device.iface,p,poll_rep,20);
+        uint64_t t1=sceKernelGetProcessTime();
+        if(t1-t0>__atomic_load_n(&poll_max_call,__ATOMIC_RELAXED))__atomic_store_n(&poll_max_call,t1-t0,__ATOMIC_RELAXED);
+        if(got>0){__atomic_add_fetch(&poll_ok,1,__ATOMIC_RELAXED);__atomic_store_n(&poll_last_ok,t1,__ATOMIC_RELAXED);}
+        else __atomic_add_fetch(&poll_bad,1,__ATOMIC_RELAXED);
         if(got>0) {
             got=fix_report(p,got,poll_rep,poll_dev.mouse_layout);
             fails=0;
             BootMouse input={};
             bool ok=decode_mouse_compatible(poll_dev.mouse_layout,poll_dev.described,p,(size_t)got,input);
+            if(ok)__atomic_store_n(&poll_cur_btn,(int)input.buttons,__ATOMIC_RELAXED);
             // So muda o botao quando a consulta mostra uma mudanca (nao apaga o botao vindo da interrupcao).
             if(ok && (int)input.buttons!=last_btn) {
                 last_btn=(int)input.buttons;
@@ -212,8 +219,20 @@ static void *boot_reader(void *argument) {
 // Unico escritor do snapshot do mouse. Roda sempre (a cada ~2 ms), mesmo com a leitura USB parada esperando pacote,
 // entao o botao segurado continua valido e o analogico volta ao centro quando o mouse para.
 static void *mouse_ticker(void*) {
+    uint64_t next_hb=sceKernelGetProcessTime()+8000000;unsigned hb=0;
     while(!stop_input()) {
         uint64_t now=sceKernelGetProcessTime();
+        // Diagnostico: estado da thread de consulta (roda numa thread separada, entao aparece mesmo se a consulta travar).
+        if(kDiag && hb<4 && now>=next_hb && __atomic_load_n(&poll_run,__ATOMIC_ACQUIRE)) {
+            uint64_t lo=__atomic_load_n(&poll_last_ok,__ATOMIC_RELAXED);
+            int cb=__atomic_load_n(&poll_cur_btn,__ATOMIC_RELAXED);
+            Text t={};t.add("ProCon MOUSE poll\nok=");t.number(__atomic_load_n(&poll_ok,__ATOMIC_RELAXED));
+            t.add(" fail=");t.number(__atomic_load_n(&poll_bad,__ATOMIC_RELAXED));
+            t.add("\nage_ms=");t.number((uint32_t)(lo?(now-lo)/1000:99999));
+            t.add(" max_ms=");t.number((uint32_t)(__atomic_load_n(&poll_max_call,__ATOMIC_RELAXED)/1000));
+            t.add("\nbtn=");t.number((uint32_t)(cb<0?255:cb));
+            diag(t.data);++hb;next_hb=now+6000000;
+        }
         if(__atomic_load_n(&mouse_online,__ATOMIC_ACQUIRE)) {
             mouse_enter();Mapped m=sample_mouse(shared_motion,now);mouse_leave();
             publish(mouse_input,m,now);
