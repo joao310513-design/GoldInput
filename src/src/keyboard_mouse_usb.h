@@ -7,6 +7,8 @@ static const bool kDiag=false;
 // Motivo: a consulta feita por OUTRA thread falha com 0x80240004 (testado no The Forest e no Black Ops 2).
 // Se o teclado parar de funcionar com true, volte para false (modo antigo, leitura por interrupcao).
 static const bool kKbPollOnly=false;
+// Thread separada de consulta do teclado (GET_REPORT falhou com 0x80240004 no teclado em todos os testes).
+static const bool kKbThreadPoll=false;
 // Tenta desanexar o driver do sistema da interface do teclado/mouse antes de reivindica-la (se o PS4 oferecer essa funcao).
 static const bool kTryDetach=true;
 static const int kMousePollMs=4;
@@ -169,9 +171,47 @@ static void kdrv_probe(BootDevice &b,unsigned which) {
         diag(t.data);
     }
 }
+// Diagnostico: mostra (ate 10) interfaces HID do barramento USB: VID/PID, interface, subclasse, protocolo e endpoint.
+static void list_hid_once() {
+    static int done=0;
+    if(!kDiag || __atomic_exchange_n(&done,1,__ATOMIC_ACQ_REL))return;
+    libusb_device **list=0;int count=p_sceUsbdGetDeviceList(&list);
+    if(count<0)return;
+    unsigned shown=0;
+    for(int i=0;i<count && shown<10;++i) {
+        libusb_device_descriptor desc={};
+        if(p_sceUsbdGetDeviceDescriptor(list[i],&desc)<0)continue;
+        libusb_config_descriptor *cfg=0;
+        if(p_sceUsbdGetActiveConfigDescriptor(list[i],&cfg)<0 || !cfg)continue;
+        for(int j=0;j<cfg->bNumInterfaces && shown<10;++j) {
+            const libusb_interface &it=cfg->interface[j];
+            for(int k=0;k<it.num_altsetting && shown<10;++k) {
+                const libusb_interface_descriptor &a=it.altsetting[k];
+                if(a.bAlternateSetting || a.bInterfaceClass!=3)continue;
+                unsigned in=0;
+                for(int e=0;e<a.bNumEndpoints;++e) {
+                    const libusb_endpoint_descriptor &ep=a.endpoint[e];
+                    if((ep.bmAttributes&3)==3 && (ep.bEndpointAddress&0x80)){in=ep.bEndpointAddress;break;}
+                }
+                Text t={};t.add("ProCon HID ");t.number(++shown);
+                t.add("\nVID=");t.hex(desc.idVendor);t.add(" PID=");t.hex(desc.idProduct);
+                t.add("\niface=");t.number(a.bInterfaceNumber);t.add(" sub=");t.number(a.bInterfaceSubClass);
+                t.add(" proto=");t.number(a.bInterfaceProtocol);t.add(" ep=");t.number(in);
+                diag(t.data);
+            }
+        }
+        p_sceUsbdFreeConfigDescriptor(cfg);
+    }
+    if(list)p_sceUsbdFreeDeviceList(list);
+}
 static bool open_boot(BootDevice &b,Driver kind) {
     BootStats &stats=boot_stats[kind==BOOT_MOUSE?1:0];
-    if(!find_device(b.device,kind))return false;
+    list_hid_once();
+    // Teclado: primeiro tenta um dispositivo que NAO seja tambem um mouse; se nao achar, usa o primeiro teclado que existir.
+    bool found=false;
+    if(kind==BOOT_KEYBOARD)found=find_device(b.device,kind,true);
+    if(!found)found=find_device(b.device,kind);
+    if(!found)return false;
     kdrv_probe(b,kind==BOOT_MOUSE?1u:0u);
     int r=p_sceUsbdClaimInterface(b.device.handle,b.device.iface);
     if(r){stats.stage=2;stats.error=r;error("Claim keyboard/mouse interface",r);close_boot(b,kind==BOOT_MOUSE?1u:0u);return false;}
@@ -216,7 +256,7 @@ static void *boot_reader(void *argument) {
             if(opened && !index) {
                 kb_dev=device;kb_poll_mode=kKbPollOnly;kpoll_fail=0;
                 __atomic_store_n(&kb_online,1,__ATOMIC_RELEASE);
-                if(!kKbPollOnly) {
+                if(!kKbPollOnly && kKbThreadPoll) {
                     __atomic_store_n(&kb_poll_run,1,__ATOMIC_RELEASE);
                     scePthreadCreate(&kb_poll_thread,0,keyboard_poller,0,"procon-kbd-poll");
                 }
@@ -265,9 +305,7 @@ static void *boot_reader(void *argument) {
         }
         if(device.device.handle && !kb_polling) {
             uint8_t packet[64]={};int n=0;bool polled=false;
-            int read_size=index?(want>0?want:(int)device.device.in_size):(device.device.in_size>0?(int)device.device.in_size:8);
-            if(read_size>64)read_size=64;
-            int result=p_sceUsbdInterruptTransfer(device.device.handle,device.device.in,packet,read_size,&n,index?kMousePollMs:kKeyboardPollMs);
+            int result=p_sceUsbdInterruptTransfer(device.device.handle,device.device.in,packet,(index&&want>0)?want:(int)device.device.in_size,&n,index?kMousePollMs:kKeyboardPollMs);
             now=sceKernelGetProcessTime();
             if(usb_timeout(result) && n==0) {
                 ++stats.timeouts;
