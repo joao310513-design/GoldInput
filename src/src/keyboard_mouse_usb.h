@@ -334,7 +334,11 @@ static void *boot_reader(void *argument) {
                             if(kDiag && dbg<40 && (!one || input.buttons!=last_buttons)) {++dbg;if(one)last_buttons=input.buttons;debug_packet(one,input.buttons,packet+off,(int)len,polled);}
                         }
                     } else {
-                        valid=decode_keyboard(packet,(size_t)n,keys);
+                        valid = device.generic_keyboard
+    ? decode_keyboard_report(
+        device.keyboard_layout,packet,(size_t)n,keys
+      )
+    : decode_keyboard(packet,(size_t)n,keys);
                         if(valid){
                             kb_enter();shared_keys=keys;kb_leave();
                             Mapped input=map_keyboard(keys);if(input.buttons || input.lx!=128 || input.ly!=128)++stats.actions;
