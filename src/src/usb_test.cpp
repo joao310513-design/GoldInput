@@ -21,17 +21,10 @@ struct Text {
 };
 static void notify(const char *) {}
 static int status_sent=0;
-static void notify_status(bool connected) {
-    if(__atomic_exchange_n(&status_sent,1,__ATOMIC_ACQ_REL))return;
-    const char *text=connected?"Connected":"Error";
-    OrbisNotificationRequest r; memset(&r,0,sizeof(r)); r.targetId=-1;
-    size_t i=0; while(text[i] && i+1<sizeof(r.message)) { r.message[i]=text[i]; ++i; }
-    sceKernelSendNotificationRequest(0,&r,sizeof(r),0);
-}
+static void notify_status(bool) {}
 static void error(const char *,int) {notify_status(false); }
 static int diag_budget=60;
-static void diag(const char *) {
-}
+static void diag(const char *) {}
 extern "C" {
 const char *g_pluginName="ProCon USB plugin";
 const char *g_pluginDesc="Experimental USB to Pad bridge";
