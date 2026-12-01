@@ -24,7 +24,7 @@ tool=binpath/'PkgTool.Core.exe';sfo=package/'sce_sys/param.sfo'; content='IV0000
 run(tool,'sfo_new',sfo)
 entries={'APP_TYPE':('Integer',4,'1'),'APP_VER':('Utf8',8,'00.01'),'ATTRIBUTE':('Integer',4,'0'),
     'CATEGORY':('Utf8',4,'gd'),'CONTENT_ID':('Utf8',48,content),'DOWNLOAD_DATA_SIZE':('Integer',4,'0'),
-    'SYSTEM_VER':('Integer',4,'0'),'TITLE':('Utf8',128,'GoldInput'),
+    'SYSTEM_VER':('Integer',4,'0'),'TITLE':('Utf8',128,'GoldInput Installer'),
     'TITLE_ID':('Utf8',12,'GINP00001'),'VERSION':('Utf8',8,'00.01')}
 for key,(kind,size,value) in entries.items(): run(tool,'sfo_setentry',sfo,key,'--type',kind,'--maxsize',size,'--value',value)
 files=sorted(str(f.relative_to(package)).replace('\\','/') for f in package.rglob('*') if f.is_file() and f.suffix!='.gp4')
