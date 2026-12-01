@@ -109,12 +109,25 @@ static bool find_device(Device &d,Driver wanted=NONE) {
                 const libusb_interface_descriptor &a=it.altsetting[k];
                 Driver driver=identify_driver(desc.idVendor,desc.idProduct,a.bInterfaceClass,a.bInterfaceSubClass,a.bInterfaceProtocol,a.bInterfaceNumber);
                 if(wanted!=NONE) {
-                    driver=NONE;
-                    if(a.bInterfaceClass==3 && a.bInterfaceSubClass==1) {
-                        if(a.bInterfaceProtocol==1)driver=BOOT_KEYBOARD;
-                        if(a.bInterfaceProtocol==2)driver=BOOT_MOUSE;
-                    }
-                    if(driver!=wanted)continue;
+    driver=NONE;
+
+    if(a.bInterfaceClass==3) {
+        if(wanted==BOOT_KEYBOARD &&
+           ((a.bInterfaceSubClass==1 && a.bInterfaceProtocol==1) ||
+            (a.bInterfaceSubClass==0 && a.bInterfaceProtocol==0))) {
+            driver = (a.bInterfaceSubClass==1)
+                ? BOOT_KEYBOARD : GENERIC_HID;
+        }
+
+        if(wanted==BOOT_MOUSE &&
+           a.bInterfaceSubClass==1 &&
+           a.bInterfaceProtocol==2) {
+            driver=BOOT_MOUSE;
+        }
+    }
+
+    if(driver!=wanted && !(wanted==BOOT_KEYBOARD && driver==GENERIC_HID))
+        continue;
                 }
                 if(driver==NONE || a.bAlternateSetting)continue;
                 BootStats *stats=wanted==NONE?0:&boot_stats[wanted==BOOT_MOUSE?1:0];
