@@ -30,7 +30,7 @@ run(llvm/'ld.lld.exe',*objects,'-o',build/'diagnostic.elf','-m','elf_x86_64','-p
     *['--export-dynamic-symbol='+name for name in exports],'-L'+str(sdk/'lib'),'-lkernel')
 symbols=subprocess.check_output([str(llvm/'llvm-readelf.exe'),'--dyn-syms',str(build/'diagnostic.elf')],text=True)
 imports=[line.split()[-1] for line in symbols.splitlines() if ' UND ' in line and len(line.split())>7]
-allowed={'sceKernelSendNotificationRequest','sceKernelGetFsSandboxRandomWord','sceKernelLoadStartModule','sceKernelDlsym','sceKernelGetProcessTime','sceKernelUsleep','scePthreadCreate','sceKernelMprotect'}
+allowed={'sceKernelGetFsSandboxRandomWord','sceKernelLoadStartModule','sceKernelDlsym','sceKernelGetProcessTime','sceKernelUsleep','scePthreadCreate','sceKernelMprotect'}
 assert set(imports)==allowed,imports
 for name in exports: assert any(line.endswith(' '+name) and ' UND ' not in line for line in symbols.splitlines()),name
 (build/'imports-verified.txt').write_text(symbols,encoding='utf-8')
