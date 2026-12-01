@@ -34,6 +34,16 @@ static void debug_open(unsigned in_size,unsigned rep,bool described,int want) {
     diag(t.data);
 }
 struct BootDevice {Device device;uint8_t protocol;bool claimed,switched,described;HidLayout mouse_layout;};
+// A consulta GET_REPORT deste mouse devolve so o corpo (8 bytes), sem o byte de ID (rep=9).
+// Acrescenta o ID de volta para o decodificador aceitar o pacote.
+static int fix_report(uint8_t *p,int got,int want,const HidLayout &l) {
+    if(l.ids && got>0 && got==want-1 && want<=64) {
+        for(int i=got;i>0;--i) p[i]=p[i-1];
+        p[0]=(uint8_t)l.id;
+        return want;
+    }
+    return got;
+}
 // --- Thread propria que consulta os botoes do mouse (GET_REPORT) ---
 // Motivo: a leitura por interrupcao fica bloqueada com o mouse parado, entao a consulta nunca rodava.
 static volatile int poll_run=0;
@@ -48,6 +58,7 @@ static void *mouse_button_poller(void*) {
             0x0100|(poll_dev.mouse_layout.ids?(int)poll_dev.mouse_layout.id:0),
             poll_dev.device.iface,p,poll_rep,20);
         if(got>0) {
+            got=fix_report(p,got,poll_rep,poll_dev.mouse_layout);
             fails=0;
             BootMouse input={};
             if(decode_mouse_compatible(poll_dev.mouse_layout,poll_dev.described,p,(size_t)got,input)) {
@@ -145,7 +156,7 @@ static void *boot_reader(void *argument) {
                 if(index && rep>0 && poll_fail<5 && now-last_poll>=8000) {
                     last_poll=now;
                     int got=p_sceUsbdControlTransfer(device.device.handle,0xa1,1,0x0100|(device.mouse_layout.ids?(int)device.mouse_layout.id:0),device.device.iface,packet,(int)rep,20);
-                    if(got>0){n=got;result=0;polled=true;++stats.control;poll_fail=0;}
+                    if(got>0){got=fix_report(packet,got,(int)rep,device.mouse_layout);n=got;result=0;polled=true;++stats.control;poll_fail=0;}
                     else if(++poll_fail==5 && kDiag){Text t={};t.add("ProCon MOUSE GET_REPORT fails\nerr=");t.hex((uint32_t)got);diag(t.data);}
                 }
             }
